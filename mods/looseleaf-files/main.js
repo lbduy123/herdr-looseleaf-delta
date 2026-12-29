@@ -18,6 +18,19 @@ function location() {
 }
 const key = () => JSON.stringify(location());
 
+// A mod in the focused pane (a chat) drops its outline, and gets the keyboard back, only through pane.go,
+// which picks the nearest pane or panel. If that moved to another pane, go back and answer false.
+async function goBeside(cx, direction) {
+  const pane = panes().find(p => p.pane === focused()?.pane);
+  if (!pane?.mod || pane.zoomed) return false;
+  run("pane.go", { direction });
+  await cx.sleep(100);
+  if (focused()?.pane === pane.pane) return true;
+  run("pane.focus", { pane: pane.pane });
+  await cx.sleep(100); // Herdr takes the keyboard as the focus moves back
+  return false;
+}
+
 // Zooms a pane once it is there (it may still be opening). A tab's only pane has nothing to zoom over.
 async function zoom(cx, find) {
   for (let step = 0; step < 30; step++) {
@@ -77,7 +90,7 @@ export default class Files extends View {
         if (command === "focus") { this.handle.focus(); cx.notify(); }
         else if (command === "close") {
           const pane = focused()?.pane;
-          if (pane) run("pane.focus", { pane });
+          if (!await goBeside(cx, "left") && pane) run("pane.focus", { pane });
           run("layout.hide", { id: "panel" });
         }
       }
@@ -202,6 +215,7 @@ export default class Files extends View {
         if (this.handle.is_focused()) held++;
         else { held = 0; this.handle.focus(); }
       }
+      if (!await goBeside(cx, "right")) this.handle.focus();
       cx.notify();
     });
   }

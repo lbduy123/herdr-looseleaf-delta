@@ -1,40 +1,85 @@
-import { View, div } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings } from "herdr";
-import { sheet, rule, swipe, badge, field, button, INK, PENCIL, RED, GREEN, SHADE } from "./panel.js";
+import { View, div, svg } from "gpui-kit";
+import { v_flex, h_flex, InputState, Input, Scrollbar, ScrollHandle } from "gpui-base";
+import { spaces, panes, focused, exec, watchFolder, run, nextCommand, terminals, appHome, notify, readTextFile, shared, terminalRows } from "herdr";
+import { sheet, rule, swipe, badge, field, button, INK, PENCIL, RED, GREEN } from "./panel.js";
 
+// The tab's diff pane (diff.sh, showing delta); its request file names the repo, the file to open at and the order.
+const request = (tab) => `${appHome()}/data/looseleaf-changes/${tab}`;
+const isViewer = (terminal) => terminals().some(x => x.address === terminal && x.argv?.some(a => String(a).endsWith("looseleaf-changes/diff.sh")));
+const viewer = (tab) => panes().find(p => p.tab === tab && p.terminal && isViewer(p.terminal));
+
+// Zooms a pane once it is there (it may still be opening). A tab's only pane has nothing to zoom over.
+async function zoom(cx, find) {
+  for (let step = 0; step < 30; step++) {
+    const p = find();
+    if (p) return run(p.zoomed ? "pane.focus" : "pane.zoom", { pane: p.pane });
+    await cx.sleep(100);
+  }
+}
+
+const last = new Map(); // tab -> the place before its diff pane took the keyboard: the list stays there
 function location() {
   const space = spaces().find((s) => s.active), f = focused();
   const pane = f?.pane ? panes().find(p => p.pane === f.pane) : null;
+  if (pane?.terminal && last.has(f.tab) && isViewer(pane.terminal)) return last.get(f.tab);
   const on = f?.pane === null ? (f.terminal?.includes("/") ? f.terminal.split("/")[0] : null) : space?.machine ?? null;
-  return { cwd: pane?.cwd || f?.cwd || space?.folder, on };
+  const at = { cwd: pane?.cwd || f?.cwd || space?.folder, on };
+  if (f?.tab) last.set(f.tab, at);
+  return at;
 }
 const key = () => JSON.stringify(location());
 // Reads write nothing under .git (no index refresh or lock, no fsmonitor cookie):
 // the folder watch would see it, and every refresh would start the next one.
 const READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
-const countLines = (text) => text ? text.split("\n").length - Number(text.endsWith("\n")) : 0;
 
-// Text draws a tab as nothing: pad each to the next 4-column stop.
-const untab = (text) => text.replace(/[^\t]*\t/g, (s) => s.slice(0, -1).padEnd((s.length - 1) - (s.length - 1) % 4 + 4));
-
-// Numbers each diff line once, so a frame only draws the rows on screen.
-function diffRows(lines) {
-  let old = 0, next = 0;
-  return lines.map((line) => {
-    const match = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
-    if (match) { old = +match[1]; next = +match[2]; return { kind: "@", text: line }; }
-    const kind = line[0];
-    if (kind === "-") return { kind, number: old++, text: untab(line.slice(1)) || " " };
-    if (kind === "+") return { kind, number: next++, text: untab(line.slice(1)) || " " };
-    if (kind === " ") { old++; return { kind, number: next++, text: untab(line.slice(1)) || " " }; }
-    return { kind: "", text: line };
-  });
+// The changed files as the rows of a folder tree, folders first; a chain of folders holding
+// nothing else is one row (src/app/ui). Folder rows add up their files' lines.
+function treeRows(files, closed) {
+  const folder = (path) => ({ path, dirs: new Map(), files: [], add: 0, del: 0 }), root = folder("");
+  for (const f of files) {
+    let node = root;
+    for (const name of f.path.split("/").slice(0, -1)) {
+      if (!node.dirs.has(name)) node.dirs.set(name, folder(`${node.path}${name}/`));
+      node = node.dirs.get(name);
+      node.add += f.add; node.del += f.del;
+    }
+    node.files.push(f);
+  }
+  const out = [], byName = (a, b) => a.name.localeCompare(b.name);
+  const walk = (node, depth, parent) => {
+    const dirs = [...node.dirs].map(([name, dir]) => {
+      while (!dir.files.length && dir.dirs.size === 1) { const [[next, only]] = dir.dirs; name += `/${next}`; dir = only; }
+      return { name, dir };
+    });
+    for (const { name, dir } of dirs.sort(byName)) {
+      const open = !closed.has(dir.path);
+      out.push({ path: dir.path, name, depth, parent, dir: true, open, add: dir.add, del: dir.del });
+      if (open) walk(dir, depth + 1, dir.path);
+    }
+    for (const file of node.files.map(f => ({ path: f.path, name: f.path.split("/").pop(), depth, parent, file: f, add: f.add, del: f.del })).sort(byName)) out.push(file);
+  };
+  walk(root, 0, null);
+  return out;
 }
 
 export default class Changes extends View {
   init(_props, cx) {
-    this.files = []; this.rows = []; this.diffWidth = 0; this.message = ""; this.handle = cx.focus_handle();
+    this.files = []; this.message = ""; this.handle = cx.focus_handle();
+    this.scroll = ScrollHandle.new(); this.rows = []; this.closed = new Set(); this.selected = null;
+    // pane.go (cmd-alt-right) reaches this panel and sends "focus" (mod.json: focusable).
+    // "close" is ctrl-shift-g while this panel has the keyboard (keys.json).
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const command = await nextCommand();
+        if (command === "focus") { this.handle.focus(); cx.notify(); }
+        else if (command === "close") {
+          const pane = focused()?.pane;
+          if (pane) run("pane.focus", { pane });
+          run("layout.hide", { id: "panel" });
+        }
+      }
+    });
+    cx.timer.every(300, (cx) => this.follow(cx));
     this.input = InputState.new({ placeholder: "Commit message" });
     this.input.on("change", (_e, cx) => {
       const hadMessage = Boolean(this.message.trim());
@@ -46,6 +91,8 @@ export default class Changes extends View {
     this.input.on("blur", (_e, cx) => { this.typing = false; cx.notify(); });
     this.refresh(cx);
     cx.timer.every(10000, (cx) => this.refresh(cx));
+    // Losing the keyboard draws nothing by itself: look, so the outline goes with it.
+    cx.timer.every(100, (cx) => { if (this.held() !== this.outlined) { this.outlined = this.held(); cx.notify(); } });
   }
 
   watch(root, cx) {
@@ -65,8 +112,8 @@ export default class Changes extends View {
     if (this.loading || this.busy) return;
     const { cwd, on } = location(), context = key();
     if (context !== this.context) {
-      this.context = context; this.root = null; this.files = []; this.open = null;
-      this.setLines([]); this.message = ""; this.input.set_value(""); this.error = null; this.note = null; this.watched = null; this.closed = false; this.limited = false;
+      this.context = context; this.root = null; this.files = []; this.open = null; this.closed = new Set(); this.selected = null;
+      this.message = ""; this.input.set_value(""); this.error = null; this.note = null; this.watched = null; this.limited = false;
     }
     if (!cwd) return;
     this.loading = true;
@@ -74,7 +121,7 @@ export default class Changes extends View {
       try {
         const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on });
         if (key() !== context) return;
-        if (top.code !== 0) { this.root = null; this.files = []; this.setLines([]); this.open = null; this.error = "Not a git repository"; return; }
+        if (top.code !== 0) { this.root = null; this.files = []; this.open = null; this.error = "Not a git repository"; return; }
         const root = top.stdout.trim(), git = (args) => exec("git", [...READ, ...args], { cwd: root, on });
         const status = await git(["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"]);
         if (status.code !== 0) throw new Error(status.stderr);
@@ -100,53 +147,119 @@ export default class Changes extends View {
           files.push({ path, status: s, fresh, ...stat });
         }
         if (key() !== context) return;
-        this.root = root; this.on = on; this.hasHead = head.code === 0; this.files = files; this.limited = entries.length > 1000; this.error = null;
+        this.root = root; this.on = on; this.files = files; this.limited = entries.length > 1000; this.error = null;
         this.watch(root, cx);
-        if (this.open && !files.some((f) => f.path === this.open)) { this.open = null; this.setLines([]); }
-        // The first file's diff shows until you pick another.
-        if (!this.open && !this.closed && files.length) this.open = files[0].path;
-        if (this.open) {
-          try { await this.load(this.open, context); }
-          catch { if (key() === context) this.setLines(["Cannot preview this diff (too large or unreadable)"]); }
-        }
+        if (this.open && !files.some((f) => f.path === this.open)) this.open = null;
       } catch (e) { if (key() === context) this.error = String(e); }
       finally { this.loading = false; cx.notify(); }
     });
   }
 
-  async load(path, context) {
-    const file = this.files.find((f) => f.path === path), root = this.root, on = this.on;
-    if (!file) return;
-    let lines;
-    if (file.fresh || (!this.hasHead && file.status === "A")) {
-      const text = await readTextFile(`${root}/${path}`, { on }).catch(() => null);
-      if (text === null) lines = ["Cannot preview this file (binary, too large, or unreadable)"];
-      else if (text.includes("\0")) lines = ["Binary file · no text diff"];
-      else {
-        file.add = countLines(text);
-        lines = [`@@ -0,0 +1,${file.add} @@`, ...text.slice(0, 400000).replace(/\n$/, "").split("\n").slice(0, 1500).map(l => `+${l}`)];
+  // ctrl-shift-g (looseleaf-changes-toggle) asks for the keyboard; its closing popup may take it back, so make sure it stuck.
+  takeFocus(cx) {
+    const asked = shared("looseleaf-changes.focus");
+    if (!asked || asked === this.asked) return;
+    this.asked = asked;
+    if (Date.now() - asked > 2000) return;
+    cx.spawn(async (cx) => {
+      for (let step = 0, held = 0; step < 10 && held < 2; step++) {
+        await cx.sleep(50);
+        if (this.handle.is_focused()) held++;
+        else { held = 0; this.handle.focus(); }
       }
-    } else {
-      const r = await exec("git", [...READ, "diff", ...(this.hasHead ? ["HEAD"] : []), "--no-ext-diff", "--no-textconv", "--no-color", "--", path], { cwd: root, on });
-      if (r.code !== 0) throw new Error(r.stderr);
-      const all = r.stdout.replace(/\n$/, "").split("\n"), first = all.findIndex((l) => l.startsWith("@@"));
-      lines = first < 0 ? [file.binary ? "Binary file changed" : "No text diff available"] : all.slice(first);
+      cx.notify();
+    });
+  }
+
+  // Marks the file at the top of the diff pane: its prompt ends with the top line's number,
+  // and diff.sh lists the line each file starts at.
+  follow(cx) {
+    const tab = focused()?.tab, terminal = tab && viewer(tab)?.terminal;
+    if (!terminal) { this.followed = null; return; }
+    const total = terminalRows(terminal, 0, 1)?.total;
+    const prompt = total ? terminalRows(terminal, total - 1, 1)?.rows[0]?.cells.map(c => c.text || " ").join("") : "";
+    const line = Number(/ line (\d+)\s*$/.exec(prompt ?? "")?.[1]), at = `${terminal} ${line}`;
+    if (!line || at === this.followed) return;
+    this.followed = at;
+    cx.spawn(async (cx) => {
+      const starts = await readTextFile(`${request(tab)}.files`).catch(() => null);
+      const path = starts?.split("\n").map(l => l.split("\t")).filter(([n]) => n && Number(n) <= line).pop()?.[1];
+      if (!path || this.followed !== at || path === this.open || !this.files.some(f => f.path === path)) return;
+      this.open = this.selected = path;
+      const row = this.rows.findIndex(r => r.path === path || (r.dir && !r.open && path.startsWith(r.path)));
+      if (row >= 0) { this.selected = this.rows[row].path; this.scroll.scroll_to_item(row); }
+      cx.notify();
+    });
+  }
+
+  activate(row, cx) {
+    this.selected = row.path;
+    if (row.file) return this.pick(row.file, cx);
+    if (!this.closed.delete(row.path)) this.closed.add(row.path);
+    cx.notify();
+  }
+
+  // Arrows or hjkl move, enter opens, escape goes back to the panes (from the commit message: to the list).
+  key(e, cx) {
+    if (this.typing) {
+      if (e.key === "escape") { this.typing = false; this.handle.focus(); cx.stop_propagation(); cx.notify(); }
+      return;
     }
-    if (key() === context && this.open === path) this.setLines(lines.slice(0, 1500).map(line => line.length > 4000 ? line.slice(0, 4000) + "… (line truncated)" : line));
+    const { platform, control, alt, shift } = e.modifiers;
+    if (platform || control || alt || shift) return;
+    const k = { j: "down", k: "up", h: "left", l: "right" }[e.key] ?? e.key;
+    if (!["up", "down", "left", "right", "enter", "escape"].includes(k)) return;
+    cx.stop_propagation();
+    if (k === "escape") return run("pane.go", { direction: "left" });
+    const rows = this.rows, at = rows.findIndex(r => r.path === this.selected), row = rows[at];
+    const select = (i) => {
+      const to = Math.max(0, Math.min(rows.length - 1, i));
+      if (rows[to]) { this.selected = rows[to].path; this.scroll.scroll_to_item(to); }
+    };
+    if (!row) select(0);
+    else if (k === "down") select(at + 1);
+    else if (k === "up") select(at - 1);
+    else if (k === "left") {
+      if (row.dir && row.open) this.activate(row, cx);
+      else if (row.parent) select(rows.findIndex(r => r.path === row.parent));
+    } else if (k === "right" && row.dir && row.open) select(at + 1);
+    else this.activate(row, cx);
+    cx.notify();
   }
 
-  setLines(lines) {
-    this.rows = diffRows(lines);
-    this.diffWidth = Math.max(300, ...this.rows.map(row => (row.text.length + 1) * 7 + 50));
+  row(row, tone) {
+    const { path, name, depth, dir, open, file, add, del } = row, id = `change-${path}`;
+    const selected = this.selected === path && this.handle.is_focused(), shown = file ? this.open === path : !open && Boolean(this.open?.startsWith(path));
+    return h_flex().id(id).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().cursor_pointer()
+      .when(selected || (shown && !this.handle.is_focused()), (e) => swipe(e))
+      .when(!selected && (this.hover === id || (shown && this.handle.is_focused())), (e) => swipe(e, true))
+      .on_hover((h, cx) => { this.hover = h ? id : (this.hover === id ? null : this.hover); cx.notify(); })
+      .on_click((_e, cx) => this.activate(row, cx))
+      .child(dir ? svg(`mods/looseleaf-files/chevron-${open ? "down" : "right"}.svg`).size(16).flex_none().text_color(PENCIL)
+        : div().w(16).flex_none().text_center().text_size(12.5).font_weight(700).text_color(tone(file.status)).child(file.status))
+      .when(Boolean(dir), (e) => e.child(svg(`mods/looseleaf-files/${open ? "folder-open" : "folder"}.svg`).size(16).flex_none().text_color("#a4502a")))
+      .child(div().flex_1().min_w(0).truncate().when(Boolean(dir), (e) => e.font_weight(700)).child(name))
+      .when(add > 0, (e) => e.child(div().flex_none().text_size(12.5).text_color(GREEN).child(`+${add}`)))
+      .when(del > 0, (e) => e.child(div().flex_none().text_size(12.5).text_color(RED).child(`−${del}`)));
   }
 
-  pick(path, cx) {
-    this.open = this.open === path ? null : path; this.setLines([]); this.note = null;
-    this.closed = !this.open;
-    const context = this.context;
-    if (this.open) cx.spawn(async (cx) => {
-      try { await this.load(path, context); }
-      catch (e) { if (key() === context && this.open === path) this.note = `Cannot preview this diff (too large or unreadable): ${e}`; }
+  // Shows every change in the tab's diff pane (one per tab, zoomed), scrolled to this file.
+  pick(file, cx) {
+    const tab = focused()?.tab, root = this.root;
+    if (!tab || !root) return;
+    if (this.on) return notify({ title: "Changes", body: "The delta pane only works for folders on this computer.", level: "warning" });
+    this.open = file.path; this.note = null;
+    const order = treeRows(this.files, new Set()).filter(r => r.file).map(r => r.path);
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec("sh", ["-c", 'mkdir -p "${1%/*}" && r=$1 && shift && printf "%s\\n" "$@" >"$r.tmp" && mv -f "$r.tmp" "$r"', "sh", request(tab), root, file.path, ...order]);
+        if (r.code !== 0) throw new Error(r.stderr.trim());
+        if (!viewer(tab) && Date.now() - (this.opened ?? 0) > 1500) { // a second click before the new pane is listed
+          this.opened = Date.now();
+          run("terminal.open", { argv: ["sh", `${appHome()}/mods/looseleaf-changes/diff.sh`, request(tab)], folder: root, place: "right" });
+        }
+        await zoom(cx, () => viewer(tab));
+      } catch (e) { this.note = `Cannot show this diff: ${e}`; }
       cx.notify();
     });
     cx.notify();
@@ -169,51 +282,31 @@ export default class Changes extends View {
     cx.notify();
   }
 
-  diffRow({ kind, number, text }, t) {
-    if (kind === "@") return div().w_full().px(12).h(20).flex_none().truncate().bg(SHADE).text_color(PENCIL).child(text);
-    return h_flex().w_full().h(20).flex_none().gap(10).when(kind === "+", (e) => e.bg(GREEN + "1f")).when(kind === "-", (e) => e.bg(RED + "1c"))
-      .child(div().w(30).flex_none().text_right().text_color(t.dim).child(number === undefined ? "" : String(number)))
-      .child(div().flex_1().min_w(0).truncate().child(text));
-  }
-
   // Looseleaf on a Paper sheet: a bold hand title with an outline badge, pencil rules between
   // the parts, the highlighter swipe on the open file, a drawn input frame and outline button.
+  held() { return Boolean(this.handle.is_focused() || this.typing); }
+
   render(cx) {
     if (key() !== this.context) this.refresh(cx);
-    const t = theme(), add = this.files.reduce((n, f) => n + f.add, 0), del = this.files.reduce((n, f) => n + f.del, 0);
+    const add = this.files.reduce((n, f) => n + f.add, 0), del = this.files.reduce((n, f) => n + f.del, 0);
     const enabled = Boolean(this.message.trim() && this.root && !this.busy && !this.loading);
     const tone = (s) => s === "A" ? GREEN : s === "D" || s === "U" ? RED : "#a4502a";
+    this.rows = treeRows(this.files, this.closed);
+    this.takeFocus(cx);
     const frame = field(this, "fieldW", this.typing);
     return sheet(this, "changes", v_flex().id("changes").size_full().min_h(0).text_color(INK).text_size(13.5).track_focus(this.handle)
-      .on_key_down((e, cx) => {
-        if (e.key === "escape" && this.typing) { this.typing = false; this.handle.focus(); cx.stop_propagation(); cx.notify(); }
-      })
+      .on_key_down((e, cx) => this.key(e, cx))
+      .on_mouse_down("left", (_e, cx) => { this.handle.focus(); cx.notify(); })
       .child(h_flex().h(42).flex_none().px(14).gap(9).items_center()
         .child(div().text_size(15.5).font_weight(700).child("Changes"))
         .child(badge(`${this.files.length} ${this.files.length === 1 ? "file" : "files"}`))
         .child(div().flex_1()).child(div().text_size(13).font_semibold().text_color(GREEN).child(`+${add}`)).child(div().text_size(13).font_semibold().text_color(RED).child(`−${del}`)))
       .child(rule())
       // overflow_y_scrollbar() wraps the list, so its flex sizing never reached the panel's layout.
-      .child(div().flex_1().min_h(44).max_h(this.files.length * 28 + 12).relative()
-        .child(v_flex().id("changes-list").absolute().inset_0().overflow_y_scroll().p(6).children(this.files.map((f) => {
-        const parts = f.path.split("/"), name = parts.pop(), id = `change-${f.path}`, open = this.open === f.path;
-        return h_flex().id(id).h(28).flex_none().px(8).gap(8).items_center().cursor_pointer()
-          .when(open, (e) => swipe(e)).when(!open && this.hover === id, (e) => swipe(e, true))
-          .on_hover((h, cx) => { this.hover = h ? id : (this.hover === id ? null : this.hover); cx.notify(); })
-          .on_click((_e, cx) => this.pick(f.path, cx))
-          .child(div().w(14).text_size(12.5).font_weight(700).text_color(tone(f.status)).child(f.status))
-          .child(h_flex().flex_1().min_w(0).child(div().text_color(PENCIL).truncate().child(parts.length ? parts.join("/") + "/" : "")).child(div().max_w(260).min_w(0).truncate().child(name)))
-          .when(f.add > 0, (e) => e.child(div().text_size(12.5).text_color(GREEN).child(`+${f.add}`))).when(f.del > 0, (e) => e.child(div().text_size(12.5).text_color(RED).child(`−${f.del}`)));
-      })).when(!this.files.length, (e) => e.child(div().p(8).text_color(PENCIL).child(this.error || (this.loading ? "Loading changes…" : this.root ? "Nothing to commit — a clean page" : "No folder")))))
+      .child(div().flex_1().min_h(44).relative()
+        .child(v_flex().id("changes-list").absolute().inset_0().overflow_y_scroll().p(6).track_scroll(this.scroll).children(this.rows.map((row) => this.row(row, tone))).when(!this.files.length, (e) => e.child(div().p(8).text_color(PENCIL).child(this.error || (this.loading ? "Loading changes…" : this.root ? "Nothing to commit — a clean page" : "No folder")))))
         .child(Scrollbar.vertical("changes-list").absolute().inset_0()))
-      .child(rule())
       .when(this.limited, el => el.child(div().px(12).py(4).text_size(12).text_color(PENCIL).child("Showing the first 1,000 changed files")))
-      .child(div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(11.5).text_color(t.foreground)
-        .child(div().id("changes-diff-x").size_full().overflow_x_scrollbar()
-          .child(div().w_full().min_w(this.diffWidth).h_full().child(v_virtual_list("changes-diff", this.rows.length, 20, (i) => String(i),
-            (range) => this.rows.slice(range.start, range.end).map((row) => this.diffRow(row, t))).size_full())))
-        .child(Scrollbar.vertical("changes-diff").viewport_from_layout().absolute().inset_0())
-        .when(!this.open && this.files.length > 0, (e) => e.child(div().absolute().top(8).px(12).text_color(PENCIL).child("Pick a file to see its changes"))))
       .when(Boolean(this.note), (e) => e.child(div().px(12).pb(6).text_size(12.5).text_color(RED).child(this.note)))
       .child(rule())
       .child(h_flex().flex_none().px(12).py(11).gap(12).items_center()
@@ -221,6 +314,6 @@ export default class Changes extends View {
           .on_size_change(frame.measure).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .child(frame.art)
           .child(Input.new(this.input).relative().h_full().text_size(13.5).text_color(INK)))
-        .child(button(this, "commit", this.busy ? "Committing…" : "Commit", { enabled, onClick: (_e, cx) => this.commit(cx) }))));
+        .child(button(this, "commit", this.busy ? "Committing…" : "Commit", { enabled, onClick: (_e, cx) => this.commit(cx) }))), this.held());
   }
 }

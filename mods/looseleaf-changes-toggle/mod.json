@@ -1,0 +1,11 @@
+{
+  "place": "none",
+  "title": "Changes",
+  "overlay": {
+    "kind": "popup",
+    "at": "top",
+    "width": 1,
+    "height": 1,
+    "frame": "none"
+  }
+}

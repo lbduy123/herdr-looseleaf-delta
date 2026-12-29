@@ -10,7 +10,10 @@ const SWIPE = "#f8dc4c9e", SWIPE_SOFT = "#f8dc4c4d";
 
 // The page: plain Paper. Its torn edges are drawn around the panel by the layout's
 // looseleaf-edge blocks, the same ones that frame the terminals.
-export const sheet = (_view, _id, content) => div().size_full().bg("#f8f5ee").child(content);
+// With the keyboard it has the focused terminal's outline (the layout's pane "focus": 2 px, blue ink),
+// drawn over the content so nothing moves.
+export const sheet = (_view, _id, content, focused = false) => div().relative().size_full().bg("#f8f5ee").child(content)
+  .when(focused, (el) => el.child(div().absolute().inset_0().border_2().border_color(BLUE)));
 
 // A pencil rule across the sheet, cropped from one long drawn line.
 export const rule = () => div().relative().h(2).mx(8).flex_none().overflow_hidden()

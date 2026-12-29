@@ -1,20 +1,74 @@
-# Looseleaf for Herdr
+# Looseleaf Delta for Herdr
 
-A [Herdr](https://herdr.dev) layout that turns the terminal workspace into a paper desk: terminals sit on torn-edge pages, the sidebar is a sheet of parchment with ruled rows, buttons are inked slips, and the selected thing gets a highlighter swipe.
+[Looseleaf for Herdr](https://github.com/iampedii/looseleaf) by [Pedram Marandi](https://github.com/iampedii), with a side panel you can drive from the keyboard and full-size diffs in [delta](https://github.com/dandavison/delta). The paper look is all theirs; this repo keeps their commit history and changes how Files and Changes work.
 
-Every drawn part comes from [Looseleaf](https://kevintngo.github.io/looseleaf), Kevin Ngo's hand-drawn component library. Herdr mods can't use CSS or the DOM, so each component was drawn once by Looseleaf's own ink engine and saved as SVG art that the mods place and crop.
+![Every change in a delta pane, with the file on screen marked in the Changes tree](preview.png)
 
-![Looseleaf for Herdr](preview.png)
+## What this adds to Looseleaf
 
-## Screenshots
+- **Keyboard panels.** `cmd-e` opens Files and `ctrl-shift-g` opens Changes, with the keyboard in it; the same key closes it. Arrows or `hjkl` move, enter opens, esc goes back.
+- **Blue outline** on the side panel that has the keyboard, like the focused terminal's.
+- **Changes as a folder tree**, with line counts summed per folder.
+- **Diffs in a delta pane** instead of the small preview: every change in one scroll, side by side, GitHub Light colours, opened zoomed at the file you picked. `n` / `N` go to the next / previous file, `q` closes.
+- **The panel follows the diff**: it marks the file you have scrolled to.
 
 | | |
 |---|---|
-| ![Workspace](screenshots/workspace.png) The workspace: two panes on one page, the focused one outlined in blue ink | ![Changes](screenshots/changes.png) The Changes panel with a diff and the commit field |
-| ![Go to](screenshots/picker.png) The "Go to…" picker (`cmd-p`) and a toast | ![New menu](screenshots/new-menu.png) The + menu: a terminal, the agents you can start, spaces and worktrees |
-| ![Diff tab](screenshots/diff.png) Code colours follow GitHub Light | ![Files](screenshots/files.png) The Files panel |
+| ![The Changes panel with a blue outline and a folder tree](screenshots/changes-keyboard.png) `ctrl-shift-g`: Changes has the keyboard, so it wears the blue outline. Files sit in folders with summed counts | ![The Files panel with a blue outline and a selected file](screenshots/files-keyboard.png) `cmd-e`: Files, walked with the arrows |
 
-Close-ups: [sidebar](screenshots/sidebar.png), [tabs and pane headers](screenshots/tabs.png), [toast](screenshots/toast.png).
+![A side-by-side diff filling the window](screenshots/diff-full.png)
+
+The diff pane with both side columns hidden (`cmd-b` for the sidebar, `ctrl-shift-g` for the panel): one scroll through every changed file.
+
+For screenshots of the rest (picker, menus, toasts), see the [original](https://github.com/iampedii/looseleaf#screenshots).
+
+## Install
+
+You need `git` and [delta](https://github.com/dandavison/delta) (`brew install git-delta`). Then ask your agent in Herdr:
+
+> Read ~/.config/herdr-app/AGENTS.md, then add the layout at github.com/lbduy123/herdr-looseleaf-delta
+
+or do it by hand:
+
+1. Copy `layouts/*` to `~/.config/herdr-app/layouts/`, `themes/*` to `~/.config/herdr-app/themes/`, and every folder in `mods/` to `~/.config/herdr-app/mods/`.
+2. Merge `keys.json` into `~/.config/herdr-app/keys.json`. Its keys apply only while this layout is shown.
+3. Switch with `cmd-shift-l`, or run `herdr-app do layout.switch --name looseleaf-delta`.
+
+**Already using the original Looseleaf?** Most mods have the same names. Don't overwrite: have your agent rename these, or replace the originals on purpose (the original layout then gets the new panels too).
+
+Optional: with a `herdr-nvim` mod installed, Files opens files in Neovim, zoomed. It isn't included; without it, files open read-only in the panel.
+
+Built and checked on Herdr 0.1.21, macOS, in a fresh Herdr home. Light theme only.
+
+**What the mods do on your machine:** `looseleaf-spaces`, `-changes`, `-files` and `-menu` run `git` in your space folders (read-only, plus commit from the Changes panel); `looseleaf-changes` runs `diff.sh` in a terminal (`git`, `delta`, `less`, standard shell tools) and writes small request files under `~/.config/herdr-app/data/looseleaf-changes/`; `looseleaf-spaces` and `looseleaf-picker` call `hc machine ls`. Nothing reaches the network.
+
+## What's in here
+
+```
+layouts/looseleaf-delta.json   the layout tree     layouts/looseleaf-delta.svg   its picture in the layout switcher
+themes/looseleaf.json         paper colours, GitHub Light ANSI
+mods/looseleaf-*              15 mods (below)
+keys.json                     the keys it wants
+RECIPE.md                     the brief to rebuild it from scratch
+tools/                        the original's scripts that draw the art with Looseleaf's ink engine
+screenshots/                  the pictures above
+sample/make.sh                the original's sample projects (the pictures add a few files to one)
+```
+
+| Mod | Draws |
+|---|---|
+| `looseleaf-chrome` | The brand strip and the sidebar foot; also holds the shared art (`ink/`), icons and fonts |
+| `looseleaf-spaces` | Spaces with avatars, agent icons, worktrees, git ahead/behind, hover tooltips |
+| `looseleaf-agents` | Agents grouped by status, with a sort menu |
+| `looseleaf-tabs` | Tabs, the + button, Files and Changes |
+| `looseleaf-pane` | Each terminal's header |
+| `looseleaf-edge` | One torn edge of a page; eight copies frame the terminals and the side panel |
+| `looseleaf-changes`, `looseleaf-files` | The side panel |
+| `looseleaf-changes-toggle`, `looseleaf-files-toggle` | Nothing: they let a key open a panel and focus it |
+| `looseleaf-picker` | "Go to…" |
+| `looseleaf-menu`, `looseleaf-new-menu` | Right-click menus and the + menu |
+| `looseleaf-toast` | Notifications |
+| `looseleaf-workspace-status` | The status bar |
 
 ## Looseleaf components used
 
@@ -41,49 +95,6 @@ Close-ups: [sidebar](screenshots/sidebar.png), [tabs and pane headers](screensho
 
 Also taken from Looseleaf's tokens: ink `#2a2420`, pencil `#8e887f`, highlighter `#f8dc4c`, focus blue `#2c4f9e`, paper `#f8f5ee`, pad rule `#b2c3dc`.
 
-## Install
-
-Ask your agent in Herdr:
-
-> Add the layout at github.com/iampedii/looseleaf
-
-or do it by hand:
-
-1. Copy `layouts/looseleaf.json` and `layouts/looseleaf.svg` to `~/.config/herdr-app/layouts/`, `themes/looseleaf.json` to `~/.config/herdr-app/themes/`, and every folder in `mods/` to `~/.config/herdr-app/mods/`.
-2. Fonts need no install: Kevin Sans (interface) and IBM Plex Mono (terminal) ship in `mods/looseleaf-chrome/fonts/` and Herdr loads them from there.
-3. Optional: merge `keys.json` into yours so `cmd-p` opens the Looseleaf picker instead of the stock one.
-4. Switch with `cmd-shift-l`, or run `herdr-app do layout.switch --name looseleaf`.
-
-Built and checked on Herdr 0.1.15, macOS. It is a light theme only.
-
-What the mods do on your machine: `looseleaf-spaces`, `looseleaf-changes`, `looseleaf-files` and `looseleaf-menu` run `git` (read-only, plus commit from the Changes panel) in your space folders; `looseleaf-spaces` and `looseleaf-picker` call `hc machine ls`. Nothing reaches the network.
-
-## What's in here
-
-```
-layouts/looseleaf.json   the layout tree          layouts/looseleaf.svg   its picture in the layout switcher
-themes/looseleaf.json    paper colours, GitHub Light ANSI
-mods/looseleaf-*         13 mods (below)
-keys.json                the one key it wants
-RECIPE.md                the brief to rebuild it from scratch
-tools/                   scripts that draw the art with Looseleaf's ink engine
-sample/make.sh           builds the sample projects used in the screenshots
-```
-
-| Mod | Draws |
-|---|---|
-| `looseleaf-chrome` | The brand strip and the sidebar foot; also holds the shared art (`ink/`), icons and fonts |
-| `looseleaf-spaces` | Spaces with avatars, agent icons, worktrees, git ahead/behind, hover tooltips |
-| `looseleaf-agents` | Agents grouped by status, with a sort menu |
-| `looseleaf-tabs` | Tabs, the + button, Files and Changes |
-| `looseleaf-pane` | Each terminal's header |
-| `looseleaf-edge` | One torn edge of a page; eight copies frame the terminals and the side panel |
-| `looseleaf-changes`, `looseleaf-files` | The side panel |
-| `looseleaf-picker` | "Go to…" |
-| `looseleaf-menu`, `looseleaf-new-menu` | Right-click menus and the + menu |
-| `looseleaf-toast` | Notifications |
-| `looseleaf-workspace-status` | The status bar |
-
 ## Redrawing the art
 
 The SVGs in `mods/*/ink/` are drawn by Looseleaf's recipes, not by hand. To change a size or add a width:
@@ -106,9 +117,11 @@ A job is `{ "recipe": "button", "params": { "variant": "outline", "size": "sm" }
 
 ## Credits and licence
 
-- [Looseleaf](https://github.com/kevintngo/looseleaf) by Kevin Ngo and contributors, MIT: the design, the ink engine that drew the art, the icons and Kevin Sans. Its licence is in `LICENSE-looseleaf`.
+- [Looseleaf for Herdr](https://github.com/iampedii/looseleaf) by Pedram Marandi, MIT: the layout, theme, art and mods this is built on.
+- [Looseleaf](https://github.com/kevintngo/looseleaf) by Kevin Ngo and contributors, MIT: the design, the ink engine that drew the art, the icons and Kevin Sans. See `LICENSE-looseleaf`.
+- [Herdr](https://herdr.dev), Apache 2.0: ten of the mods started as copies of its shipped mods (`spaces`, `agents`, `tabs`, `pane`, `picker`, `changes`, `files`, `toast`, `workspace-chrome`, `workspace-status`) and have been changed. See `LICENSE-herdr`.
 - [IBM Plex Mono](https://github.com/IBM/plex), SIL Open Font License; the licence sits beside the font.
-- The mods started as copies of Herdr's shipped mods (`spaces`, `agents`, `tabs`, `pane`, `picker`, `changes`, `files`, `toast`, `workspace-chrome`, `workspace-status`).
-- Terminal colours follow GitHub Light.
+- [delta](https://github.com/dandavison/delta) by Dan Davison, MIT: draws the diffs. Not included.
+- Terminal and diff colours follow GitHub Light.
 
-This repository is MIT licensed; see `LICENSE`.
+This repository is MIT licensed; see `LICENSE`. An independent variant, not endorsed by the authors above.

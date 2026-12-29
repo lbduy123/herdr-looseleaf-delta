@@ -1,5 +1,13 @@
 {
-  "global": {
-    "cmd-p": "mod.open:looseleaf-picker"
+  "layout:looseleaf-delta": {
+    "cmd-p": "mod.open:looseleaf-picker",
+    "cmd-e": "mod.open:looseleaf-files-toggle",
+    "ctrl-shift-g": "mod.open:looseleaf-changes-toggle"
+  },
+  "mod:looseleaf-files": {
+    "cmd-e": "looseleaf-files.close"
+  },
+  "mod:looseleaf-changes": {
+    "ctrl-shift-g": "looseleaf-changes.close"
   }
 }

@@ -1,16 +1,42 @@
 // A lazy file browser for the focused pane's folder, with bounded read-only previews.
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window } from "herdr";
+import { v_flex, h_flex, Editor, EditorState, ScrollHandle } from "gpui-base";
+import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, terminals, appHome, notify, run, nextCommand, shared } from "herdr";
 import { sheet, rule, swipe, INK, PENCIL, RED, GREEN } from "./panel.js";
 
+const last = new Map(); // tab -> the pane last focused beside its nvim: the tree stays on that pane's folder
+const isNvim = (p) => p?.mod === "herdr-nvim" || Boolean(terminals().find(x => x.address === p?.terminal)?.labels?.["herdr-nvim.sidebar"]);
 function location() {
   const space = spaces().find(s => s.active), f = focused();
-  const pane = f?.pane ? panes().find(p => p.pane === f.pane) : null;
+  let pane = f?.pane ? panes().find(p => p.pane === f.pane) : null;
+  if (pane && isNvim(pane)) {
+    const others = panes().filter(p => p.tab === f.tab && !isNvim(p));
+    pane = others.find(p => p.pane === last.get(f.tab)) ?? others.find(p => p.cwd) ?? pane;
+  } else if (pane) last.set(f.tab, pane.pane);
   const on = f?.pane === null ? (f.terminal?.includes("/") ? f.terminal.split("/")[0] : null) : space?.machine ?? null;
   return { cwd: pane?.cwd || f?.cwd || space?.folder, on, space: space?.id };
 }
 const key = () => JSON.stringify(location());
+
+// Zooms a pane once it is there (it may still be opening). A tab's only pane has nothing to zoom over.
+async function zoom(cx, find) {
+  for (let step = 0; step < 30; step++) {
+    const p = find();
+    if (p) return run(p.zoomed ? "pane.focus" : "pane.zoom", { pane: p.pane });
+    await cx.sleep(100);
+  }
+}
+
+// A click on a file opens it in the tab's nvim, zoomed (herdr-nvim's launcher, its documented way in for other mods).
+async function openInNvim(file, cx) {
+  const { tab } = focused() ?? {};
+  if (!tab) return notify({ title: "Files", body: "Open a tab first.", level: "warning" });
+  try {
+    const r = await exec(`${appHome()}/mods/herdr-nvim/bin/herdr-nvim`, ["open", "--tab", tab, file]);
+    if (r.code !== 0) notify({ title: "Cannot open in nvim", body: (r.stderr || r.stdout).trim().slice(-400), level: "error" });
+    else await zoom(cx, () => panes().find(p => p.tab === tab && isNvim(p)));
+  } catch (e) { notify({ title: "Cannot open in nvim", body: String(e), level: "error" }); }
+}
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
 const PER_FOLDER = 500, TOTAL = 5000;
 
@@ -42,9 +68,25 @@ async function directory(path, on) {
 export default class Files extends View {
   init(_props, cx) {
     this.saved = new Map();
+    this.handle = cx.focus_handle(); this.scroll = ScrollHandle.new(); this.order = []; this.selected = null;
+    // pane.go (cmd-alt-right) reaches this panel and sends "focus" (mod.json: focusable).
+    // "close" is cmd-e while this panel has the keyboard (keys.json).
+    cx.spawn(async cx => {
+      for (;;) {
+        const command = await nextCommand();
+        if (command === "focus") { this.handle.focus(); cx.notify(); }
+        else if (command === "close") {
+          const pane = focused()?.pane;
+          if (pane) run("pane.focus", { pane });
+          run("layout.hide", { id: "panel" });
+        }
+      }
+    });
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.marks = {};
     this.refresh(cx);
     cx.timer.every(10000, cx => this.refresh(cx));
+    // Losing the keyboard draws nothing by itself: look, so the outline goes with it.
+    cx.timer.every(100, (cx) => { if (this.held() !== this.outlined) { this.outlined = this.held(); cx.notify(); } });
   }
 
   watch(root, cx) {
@@ -148,16 +190,74 @@ export default class Files extends View {
     });
   }
 
+  // cmd-e (looseleaf-files-toggle) asks for the keyboard; its closing popup may take it back, so make sure it stuck.
+  takeFocus(cx) {
+    const asked = shared("looseleaf-files.focus");
+    if (!asked || asked === this.asked) return;
+    this.asked = asked;
+    if (Date.now() - asked > 2000) return;
+    cx.spawn(async cx => {
+      for (let step = 0, held = 0; step < 10 && held < 2; step++) {
+        await cx.sleep(50);
+        if (this.handle.is_focused()) held++;
+        else { held = 0; this.handle.focus(); }
+      }
+      cx.notify();
+    });
+  }
+
+  open(row, cx) {
+    if (row.dir) this.toggle(row.path, cx);
+    else if (this.on) this.show(row.path, cx);
+    else cx.spawn(async cx => {
+      // herdr-nvim is optional: without it, the panel's own read-only view.
+      const nvim = await readTextFile(`${appHome()}/mods/herdr-nvim/mod.json`).catch(() => null);
+      if (nvim) return openInNvim(`${this.root}/${row.path}`, cx);
+      this.show(row.path, cx); cx.notify();
+    });
+  }
+
+  // Arrows or hjkl move, enter opens, escape goes back to the panes.
+  key(e, cx) {
+    const { platform, control, alt, shift } = e.modifiers;
+    if (platform || control || alt || shift) return;
+    const k = { j: "down", k: "up", h: "left", l: "right" }[e.key] ?? e.key;
+    if (!["up", "down", "left", "right", "enter", "escape"].includes(k)) return;
+    cx.stop_propagation();
+    if (this.file) {
+      if (k === "left" || k === "escape") { this.show(null); cx.notify(); }
+      return;
+    }
+    if (k === "escape") return run("pane.go", { direction: "left" });
+    const at = this.order.findIndex(r => r.path === this.selected), row = this.order[at];
+    const select = i => {
+      const next = this.order[Math.max(0, Math.min(this.order.length - 1, i))];
+      if (next) { this.selected = next.path; this.scroll.scroll_to_item(this.order.indexOf(next)); }
+    };
+    if (!row) select(0);
+    else if (k === "down") select(at + 1);
+    else if (k === "up") select(at - 1);
+    else if (k === "left") {
+      if (row.dir && this.folders.has(row.path)) this.toggle(row.path, cx);
+      else if (row.path.includes("/")) select(this.order.findIndex(r => r.path === row.path.slice(0, row.path.lastIndexOf("/"))));
+    } else if (k === "right" && row.dir && this.folders.has(row.path)) {
+      if (this.order[at + 1]?.path.startsWith(row.path + "/")) select(at + 1);
+    } else this.open(row, cx);
+    cx.notify();
+  }
+
   rows(prefix, depth, out, t) {
     if (out.length >= TOTAL || depth > 40) return out;
     for (const entry of this.entries.get(prefix) ?? []) {
       if (out.length >= TOTAL) break;
       const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path), mark = this.marks[`${this.root}/${path}`];
-      const id = `file-${path}`;
+      const id = `file-${path}`, row = { path, dir: entry.dir }, selected = this.selected === path && this.handle.is_focused();
+      this.order.push(row);
       out.push(h_flex().id(id).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().cursor_pointer()
-        .when(this.hover === id, el => swipe(el, true))
+        .when(selected, el => swipe(el))
+        .when(!selected && this.hover === id, el => swipe(el, true))
         .on_hover((h, cx) => { this.hover = h ? id : (this.hover === id ? null : this.hover); cx.notify(); })
-        .on_click((_e, cx) => entry.dir ? this.toggle(path, cx) : this.show(path, cx))
+        .on_click((_e, cx) => { this.selected = path; this.open(row, cx); })
         .child(entry.dir ? svg(`mods/looseleaf-files/chevron-${open ? "down" : "right"}.svg`).size(16).flex_none().text_color(PENCIL) : div().w(16).flex_none())
         .child(svg(`mods/looseleaf-files/${entry.dir ? (open ? "folder-open" : "folder") : "file"}.svg`).size(16).flex_none().text_color(entry.dir ? "#a4502a" : "#4a423b"))
         .child(div().flex_1().min_w(0).truncate().when(entry.dir, el => el.font_weight(700)).child(entry.name))
@@ -167,10 +267,16 @@ export default class Files extends View {
     return out;
   }
 
+  held() { return Boolean(this.handle.is_focused()); }
+
   render(cx) {
     if (key() !== this.context?.key) this.refresh(cx);
     const t = theme();
+    this.order = [];
+    this.takeFocus(cx);
     return sheet(this, "files", v_flex().id("files").size_full().min_h(0).text_color(INK).text_size(13.5)
+      .track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
+      .on_mouse_down("left", (_e, cx) => { this.handle.focus(); cx.notify(); })
       .child(h_flex().h(42).flex_none().px(14).gap(8).items_center()
         .when(Boolean(this.file), el => el.child(div().id("files-back").size(24).flex().items_center().justify_center().cursor_pointer().text_color(PENCIL)
           .when(this.hover === "files-back", e => swipe(e))
@@ -179,9 +285,9 @@ export default class Files extends View {
         .child(div().text_size(15.5).font_weight(700).child("Files"))
         .child(div().flex_1().min_w(0).truncate().text_right().text_size(12.5).text_color(PENCIL).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? "")))
       .child(rule())
-      .when(!this.file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.rows("", 0, [], t))
+      .when(!this.file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).p(6).children(this.rows("", 0, [], t))
         .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(13).text_color(PENCIL).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
         .when(this.limited, el => el.child(div().p(8).text_size(12).text_color(PENCIL).child("File list limited to 500 entries per folder and 5,000 total")))))
-      .when(Boolean(this.file), el => el.child(this.code ? Editor.new(this.code).flex_1().min_h(0).mb(6) : div().p(12).text_color(PENCIL).child(this.fileError || "Loading file…"))));
+      .when(Boolean(this.file), el => el.child(this.code ? Editor.new(this.code).flex_1().min_h(0).mb(6) : div().p(12).text_color(PENCIL).child(this.fileError || "Loading file…"))), this.held());
   }
 }

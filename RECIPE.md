@@ -123,6 +123,7 @@ Variable sizes use crops of one tall or long drawing: the top and sides from its
 - The fonts (Kevin Sans Regular and Bold, IBM Plex Mono Regular) ship in `looseleaf-chrome/fonts/`, where Herdr loads them; without that folder the text falls back to the defaults.
 - A popup closing can take the keyboard back from the panel, so the panel asks for it again until it holds.
 - Nothing redraws a mod when it loses the keyboard: it checks `is_focused()` every 0.1 s to drop its outline.
+- A new pane shows as a split until it is zoomed. The diff pane runs `pane.zoom` right after `terminal.open`, which lands in the same draw. `herdr-nvim` makes its own pane, so Files zooms it in the first render that lists it; waiting for the launcher to end shows the split for half a second.
 - delta fixes its width when it runs, so a resize needs a new run, not a repaint. `--no-gitconfig` matters: a personal delta config can change the header lines that the file index is read from.
 - Searching with `/` in the diff pane hides the line number (the mark pauses) and replaces what `n` jumps to until a file is picked again.
 - The diff pane works for folders on this computer only; on another machine the panel says so.

@@ -31,9 +31,21 @@ async function goBeside(cx, direction) {
   return false;
 }
 
+// A pane being opened, { tab, had: its panes before }: the draw that first sees the new one zooms it
+// (zoomNew, called by render). herdr-nvim makes the pane, so its split can show for that one draw.
+let opening = null;
+const expect = (tab) => { opening = { tab, had: new Set(panes().filter(p => p.tab === tab).map(p => p.pane)) }; };
+function zoomNew() {
+  const p = opening && !opening.zoomed && panes().find(x => x.tab === opening.tab && !opening.had.has(x.pane));
+  if (!p) return;
+  opening.zoomed = true;
+  if (!p.zoomed) run("pane.zoom", { pane: p.pane });
+}
+
 // Zooms a pane once it is there (it may still be opening). A tab's only pane has nothing to zoom over.
 async function zoom(cx, find) {
   for (let step = 0; step < 30; step++) {
+    if (opening?.zoomed) return; // a second pane.zoom would undo it
     const p = find();
     if (p) return run(p.zoomed ? "pane.focus" : "pane.zoom", { pane: p.pane });
     await cx.sleep(100);
@@ -44,11 +56,15 @@ async function zoom(cx, find) {
 async function openInNvim(file, cx) {
   const { tab } = focused() ?? {};
   if (!tab) return notify({ title: "Files", body: "Open a tab first.", level: "warning" });
+  const nvim = panes().find(p => p.tab === tab && isNvim(p));
+  if (!nvim) expect(tab);
+  else if (!nvim.zoomed) run("pane.zoom", { pane: nvim.pane });
   try {
     const r = await exec(`${appHome()}/mods/herdr-nvim/bin/herdr-nvim`, ["open", "--tab", tab, file]);
     if (r.code !== 0) notify({ title: "Cannot open in nvim", body: (r.stderr || r.stdout).trim().slice(-400), level: "error" });
     else await zoom(cx, () => panes().find(p => p.tab === tab && isNvim(p)));
   } catch (e) { notify({ title: "Cannot open in nvim", body: String(e), level: "error" }); }
+  finally { opening = null; }
 }
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
 const PER_FOLDER = 500, TOTAL = 5000;
@@ -284,6 +300,7 @@ export default class Files extends View {
   held() { return Boolean(this.handle.is_focused()); }
 
   render(cx) {
+    zoomNew();
     if (key() !== this.context?.key) this.refresh(cx);
     const t = theme();
     this.order = [];

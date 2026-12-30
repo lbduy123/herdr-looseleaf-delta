@@ -271,6 +271,7 @@ export default class Changes extends View {
         if (!viewer(tab) && Date.now() - (this.opened ?? 0) > 1500) { // a second click before the new pane is listed
           this.opened = Date.now();
           run("terminal.open", { argv: ["sh", `${appHome()}/mods/looseleaf-changes/diff.sh`, request(tab)], folder: root, place: "right" });
+          run("pane.zoom"); // the new pane, in the same draw: its split never shows
         }
         await zoom(cx, () => viewer(tab));
       } catch (e) { this.note = `Cannot show this diff: ${e}`; }

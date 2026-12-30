@@ -1,8 +1,12 @@
 # Looseleaf Delta
 
-A paper desk you can drive from the keyboard. It is [Looseleaf for Herdr](https://github.com/iampedii/looseleaf) by Pedram Marandi (torn-edge pages, inked slips, a yellow highlighter on the selected row) with its side panel reworked: Files and Changes open, take the keyboard and close with one key each, arrows walk them, and the one with the keyboard wears the terminal's blue outline. Changes is a folder tree, and picking a file opens every change side by side in a zoomed [delta](https://github.com/dandavison/delta) pane, scrolled to that file; as you read on, the panel marks the file you are in. Light only. The look is [Looseleaf](https://kevintngo.github.io/looseleaf) by Kevin Ngo.
+A paper desk you can drive from the keyboard: [Looseleaf for Herdr](https://github.com/iampedii/looseleaf) by Pedram Marandi, with its side panel reworked. One key opens Files or Changes, and `cmd-r` hides them. Enter opens a file in nvim, or its diff in [delta](https://github.com/dandavison/delta), full size; `cmd-enter` offers a split or a new tab instead. Changes is a folder tree that marks the file you are reading in the diff.
 
-![Looseleaf Delta](preview.png)
+Light only. The look (torn-edge pages, inked slips, a yellow highlighter on the selected row) is [Looseleaf](https://kevintngo.github.io/looseleaf) by Kevin Ngo.
+
+![A file in nvim above its diff in a delta pane, the cmd-enter menu open under the file picked in the Changes tree, and three agents in the sidebar](preview.png)
+
+`cmd-enter` on a file asks where to open it. Here `notebook.ts` is in nvim, in a tab of its own (`T`), with its diff split below (`D`). The sidebar lists the agents: one needs you, one is done, one is working.
 
 ## What you see
 

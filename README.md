@@ -2,9 +2,9 @@
 
 [Looseleaf for Herdr](https://github.com/iampedii/looseleaf) by [Pedram Marandi](https://github.com/iampedii), with a side panel you can drive from the keyboard and full-size diffs in [delta](https://github.com/dandavison/delta). The paper look is all theirs; this repo keeps their commit history and changes how Files and Changes work.
 
-![A file in nvim above its diff in a delta pane, and the cmd-enter menu open under the file picked in the Changes tree](preview.png)
+![A file in nvim above its diff in a delta pane, the cmd-enter menu open under the file picked in the Changes tree, and three agents in the sidebar](preview.png)
 
-`cmd-enter` on a file asks where to open it. Here `notebook.ts` is in nvim, in a tab of its own (`T`), with its diff split below (`D`).
+`cmd-enter` on a file asks where to open it. Here `notebook.ts` is in nvim, in a tab of its own (`T`), with its diff split below (`D`). The sidebar lists the agents: one needs you, one is done, one is working.
 
 ## What this adds to Looseleaf
 

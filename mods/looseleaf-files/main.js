@@ -70,7 +70,7 @@ export default class Files extends View {
       for (;;) {
         const command = await nextCommand();
         if (command === "focus") { this.handle.focus(); cx.notify(); }
-        else if (command === "ask") this.ask();
+        else if (command === "ask") this.askPlace();
         else if (command.startsWith("open:")) { if (this.asking) this.open(this.asking, cx, PLACES[command.slice(5)]); }
         else if (command === "close") {
           const pane = focused()?.pane;
@@ -205,7 +205,7 @@ export default class Files extends View {
   }
 
   // cmd-enter (keys.json) on a file: a menu under it asks how to open it; its choice comes back as "open:<full, right, down or tab>".
-  ask() {
+  askPlace() {
     const row = this.file ? null : this.order.find(r => r.path === this.selected);
     if (!row || row.dir || this.on) return;
     this.asking = row;

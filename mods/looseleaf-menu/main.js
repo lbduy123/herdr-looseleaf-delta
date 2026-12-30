@@ -1,6 +1,6 @@
 // Context menus (Herdr's items). Opened as a popup with
 // props { tab: "pane" | "tab" | "space" | "open" | "global", target }. "open" (cmd-enter on a file) sends
-// its choice to the mod target.mod.
+// its choice to the mod target.mod, or "back" when it closes without one: that mod had the keyboard.
 // ↑/↓ move, Enter runs, Esc closes. An item is [label, command, args, key?] (the key runs it);
 // a command "worktree" opens the worktree dialog instead.
 
@@ -108,6 +108,7 @@ export default class Menu extends View {
     this.handle = cx.focus_handle();
     this.handle.focus();
     const p = props();
+    this.opener = p?.tab === "open" ? p.target?.mod : null;
     const space = p?.tab === "space" && spaces().find((s) => s.id === p.target?.id);
     const folder = space && place(space);
     if (folder)
@@ -120,9 +121,15 @@ export default class Menu extends View {
   choose(i, cx) {
     const it = items(props(), this.git)[i];
     if (!it) return;
+    this.chosen = true;
     closeOverlay(props()?.overlay);
     if (it[1] === "worktree") openOverlay({ mod: "worktree", kind: "dialog", ...(it[2].action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }), props: it[2] });
     else run(it[1], it[2]);
+  }
+
+  // Escape, or a click beside the menu.
+  async close() {
+    if (this.opener && !this.chosen) run(`${this.opener}.back`);
   }
 
   key(e, cx) {

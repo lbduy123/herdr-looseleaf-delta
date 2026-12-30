@@ -116,6 +116,7 @@ export default class Changes extends View {
       for (;;) {
         const command = await nextCommand();
         if (command === "focus") { this.handle.focus(); cx.notify(); }
+        else if (command === "back") this.keepFocus(cx); // the menu closed without a choice
         else if (command === "ask") this.askPlace();
         else if (command.startsWith("open:")) { if (this.asking) this.pick(this.asking, cx, PLACES[command.slice(5)]); }
         else if (command === "close") {
@@ -206,7 +207,11 @@ export default class Changes extends View {
     const asked = shared("looseleaf-changes.focus");
     if (!asked || asked === this.asked) return;
     this.asked = asked;
-    if (Date.now() - asked > 2000) return;
+    if (Date.now() - asked <= 2000) this.keepFocus(cx);
+  }
+
+  // Takes the keyboard, and again if a closing popup gives it to the pane after that.
+  keepFocus(cx) {
     cx.spawn(async (cx) => {
       for (let step = 0, held = 0; step < 10 && held < 2; step++) {
         await cx.sleep(50);

@@ -2,12 +2,17 @@
   "layout:looseleaf-delta": {
     "cmd-p": "mod.open:looseleaf-picker",
     "cmd-e": "mod.open:looseleaf-files-toggle",
-    "ctrl-shift-g": "mod.open:looseleaf-changes-toggle"
+    "ctrl-shift-g": "mod.open:looseleaf-changes-toggle",
+    "cmd-r": "layout.toggle:panel"
   },
   "mod:looseleaf-files": {
-    "cmd-e": "looseleaf-files.close"
+    "cmd-e": "looseleaf-files.close",
+    "cmd-r": "looseleaf-files.close",
+    "cmd-enter": "looseleaf-files.ask"
   },
   "mod:looseleaf-changes": {
-    "ctrl-shift-g": "looseleaf-changes.close"
+    "ctrl-shift-g": "looseleaf-changes.close",
+    "cmd-r": "looseleaf-changes.close",
+    "cmd-enter": "looseleaf-changes.ask"
   }
 }

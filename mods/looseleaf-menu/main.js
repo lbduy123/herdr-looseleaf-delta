@@ -1,10 +1,11 @@
 // Context menus (Herdr's items). Opened as a popup with
-// props { tab: "pane" | "tab" | "space" | "global", target }.
-// ↑/↓ move, Enter runs, Esc closes. An item is [label, command, args];
+// props { tab: "pane" | "tab" | "space" | "open" | "global", target }. "open" (cmd-enter on a file) sends
+// its choice to the mod target.mod.
+// ↑/↓ move, Enter runs, Esc closes. An item is [label, command, args, key?] (the key runs it);
 // a command "worktree" opens the worktree dialog instead.
 
 import { View, div, svg } from "gpui-kit";
-import { paper, item, separator, shortcut } from "./kit.js";
+import { paper, item, separator, shortcut, keycap } from "./kit.js";
 import { v_flex, h_flex } from "gpui-base";
 import { run, props, closeOverlay, openOverlay, theme, keys, terminals, spaces, panes, exec } from "herdr";
 
@@ -68,6 +69,13 @@ function items(p, git) {
         ...(git === "linked" ? [["Remove worktree", "worktree", { space: tg.id, action: "remove" }]] : []),
         ["Close", "space.close", { id: tg.id }],
       ];
+    case "open":
+      return [
+        ["Full screen", `${tg.mod}.open:full`, {}, "F"],
+        ["Split right", `${tg.mod}.open:right`, {}, "R"],
+        ["Split down", `${tg.mod}.open:down`, {}, "D"],
+        ["New tab", `${tg.mod}.open:tab`, {}, "T"],
+      ];
     default:
       return [
         ["New space", "space.new", {}],
@@ -81,7 +89,7 @@ function items(p, git) {
 }
 
 function menuIcon(command) {
-  const name = command.endsWith(".close") ? "x" : command.endsWith(".rename") ? "square-pen" : command.endsWith(".new") ? "plus" : command === "worktree" ? "git-branch" : command === "app.help" ? "terminal" : command === "app.theme" ? "settings" : command === "pane.split" ? "panel-right" : command === "pane.zoom" ? "square" : "terminal";
+  const name = command.endsWith(".close") ? "x" : command.endsWith(".rename") ? "square-pen" : command.endsWith(".new") || command.endsWith(".open:tab") ? "plus" : command === "worktree" ? "git-branch" : command === "app.help" ? "terminal" : command === "app.theme" ? "settings" : command === "pane.split" || /\.open:(right|down)$/.test(command) ? "panel-right" : command === "pane.zoom" || command.endsWith(".open:full") ? "square" : "terminal";
   return `mods/looseleaf-chrome/${name}.svg`;
 }
 
@@ -117,6 +125,18 @@ export default class Menu extends View {
     else run(it[1], it[2]);
   }
 
+  key(e, cx) {
+    const list = items(props(), this.git), { platform, control, alt } = e.modifiers;
+    const own = platform || control || alt ? -1 : list.findIndex((it) => it[3]?.toLowerCase() === e.key);
+    if (own >= 0) this.choose(own, cx);
+    else if (e.key === "down") this.at = (this.at + 1) % list.length;
+    else if (e.key === "up") this.at = (this.at + list.length - 1) % list.length;
+    else if (e.key === "enter") this.choose(this.at, cx);
+    else if (e.key === "escape") closeOverlay(props().overlay);
+    else return;
+    cx.notify();
+  }
+
   render(cx) {
     const list = items(props(), this.git);
     // Looseleaf's dropdown: a paper slip, hand-text rows, the highlighter swipe on the
@@ -126,14 +146,7 @@ export default class Menu extends View {
       .track_focus(this.handle)
       .w_full()
       .min_h(0)
-      .on_key_down((e, cx) => {
-        if (e.key === "down") this.at = (this.at + 1) % list.length;
-        else if (e.key === "up") this.at = (this.at + list.length - 1) % list.length;
-        else if (e.key === "enter") this.choose(this.at, cx);
-        else if (e.key === "escape") closeOverlay(props().overlay);
-        else return;
-        cx.notify();
-      })
+      .on_key_down((e, cx) => this.key(e, cx))
       .children(
         list.map((it, i) =>
           v_flex()
@@ -143,7 +156,7 @@ export default class Menu extends View {
             .child(item(`mi-${i}`, {
               icon: menuIcon(it[1]),
               text: it[0],
-              hint: shortcut(shortcutKeys(it[1], it[2])),
+              hint: it[3] ? keycap(it[3]) : shortcut(shortcutKeys(it[1], it[2])),
               lit: i === this.at,
               danger: it[1].endsWith(".close"),
               onClick: (_e, cx) => this.choose(i, cx),

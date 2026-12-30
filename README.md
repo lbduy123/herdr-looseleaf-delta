@@ -6,7 +6,7 @@
 
 ## What this adds to Looseleaf
 
-- **Keyboard panels.** `cmd-e` opens Files and `ctrl-shift-g` opens Changes, with the keyboard in it; the same key closes it. Arrows or `hjkl` move, enter opens, esc goes back.
+- **Keyboard panels.** `cmd-e` opens Files and `ctrl-shift-g` opens Changes, with the keyboard in it; the same key closes it. `cmd-r` hides the side panel, whichever it shows, and brings it back. Arrows or `hjkl` move, enter opens the file full size, `cmd-enter` opens a menu under it (`F` full screen, `R` split right, `D` split down, `T` new tab), esc goes back.
 - **Blue outline** on the side panel that has the keyboard, like the focused terminal's.
 - **Changes as a folder tree**, with line counts summed per folder.
 - **Diffs in a delta pane** instead of the small preview: every change in one scroll, side by side, GitHub Light colours, opened zoomed at the file you picked. `n` / `N` go to the next / previous file, `q` closes.
@@ -36,11 +36,11 @@ or do it by hand:
 
 **Already using the original Looseleaf?** Most mods have the same names. Don't overwrite: have your agent rename these, or replace the originals on purpose (the original layout then gets the new panels too).
 
-Optional: with a `herdr-nvim` mod installed, Files opens files in Neovim, zoomed. It isn't included; without it, files open read-only in the panel.
+Optional: with Neovim (`nvim`) installed, Files opens files in it, zoomed. Without it, files open read-only in the panel.
 
 Built and checked on Herdr 0.1.21, macOS, in a fresh Herdr home. Light theme only.
 
-**What the mods do on your machine:** `looseleaf-spaces`, `-changes`, `-files` and `-menu` run `git` in your space folders (read-only, plus commit from the Changes panel); `looseleaf-changes` runs `diff.sh` in a terminal (`git`, `delta`, `less`, standard shell tools) and writes small request files under `~/.config/herdr-app/data/looseleaf-changes/`; `looseleaf-spaces` and `looseleaf-picker` call `hc machine ls`. Nothing reaches the network.
+**What the mods do on your machine:** `looseleaf-spaces`, `-changes`, `-files` and `-menu` run `git` in your space folders (read-only, plus commit from the Changes panel); `looseleaf-changes` runs `diff.sh` in a terminal (`git`, `delta`, `less`, standard shell tools) and writes small request files under `~/.config/herdr-app/data/looseleaf-changes/`; `looseleaf-files` runs `nvim` in a terminal, with its socket under `data/looseleaf-files/`; `looseleaf-spaces` and `looseleaf-picker` call `hc machine ls`. Nothing reaches the network.
 
 ## What's in here
 

@@ -1,7 +1,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, ScrollHandle } from "gpui-base";
-import { spaces, panes, focused, exec, watchFolder, run, nextCommand, terminals, appHome, notify, readTextFile, shared, terminalRows } from "herdr";
-import { sheet, rule, swipe, badge, field, button, INK, PENCIL, RED, GREEN } from "./panel.js";
+import { spaces, panes, focused, exec, watchFolder, run, nextCommand, terminals, appHome, notify, readTextFile, shared, terminalRows, openOverlay } from "herdr";
+import { sheet, rule, swipe, badge, field, button, INK, PENCIL, RED, GREEN, underRow } from "./panel.js";
 
 // The tab's diff pane (diff.sh, showing delta); its request file names the repo, the file to open at and the order.
 const request = (tab) => `${appHome()}/data/looseleaf-changes/${tab}`;
@@ -21,6 +21,14 @@ async function goBeside(cx, direction) {
   return false;
 }
 
+// Moves a running terminal's pane right of or below the pane that had the keyboard before it.
+async function move(cx, terminal, place) {
+  run("terminal.park", { terminal });
+  // Asked for while the old pane is still there, the new one never comes.
+  for (let step = 0; step < 100 && panes().some(p => p.terminal === terminal); step++) await cx.sleep(20);
+  run("terminal.keep", { terminal, place });
+}
+
 // Zooms a pane once it is there (it may still be opening). A tab's only pane has nothing to zoom over.
 async function zoom(cx, find) {
   for (let step = 0; step < 30; step++) {
@@ -28,6 +36,27 @@ async function zoom(cx, find) {
     if (p) return run(p.zoomed ? "pane.focus" : "pane.zoom", { pane: p.pane });
     await cx.sleep(100);
   }
+}
+
+// Makes a tab in the shown space without showing it, and gives its id (none: it never came).
+async function newTab(cx, folder) {
+  const space = spaces().find(s => s.active), had = new Set(space.tabs.map(t => t.id));
+  run("tab.new", { space: space.id, folder, focus: false });
+  for (let step = 0; step < 100; step++) {
+    const tab = spaces().find(s => s.id === space.id)?.tabs.find(t => !had.has(t.id));
+    if (tab) return tab.id;
+    await cx.sleep(20);
+  }
+  throw new Error("The new tab did not open");
+}
+
+// Shows a tab made by newTab once `find` gives its pane, which fills it.
+async function showTab(cx, tab, find) {
+  let p = find();
+  for (let step = 0; !p && step < 100; step++) { await cx.sleep(50); p = find(); }
+  if (p && !p.zoomed) run("pane.zoom", { pane: p.pane });
+  run("tab.select", { id: tab });
+  if (p) run("pane.focus", { pane: p.pane });
 }
 
 const last = new Map(); // tab -> the place before its diff pane took the keyboard: the list stays there
@@ -75,6 +104,8 @@ function treeRows(files, closed) {
   return out;
 }
 
+const PLACES = { right: "right", down: "down", tab: "tab" }; // else zoomed
+
 export default class Changes extends View {
   init(_props, cx) {
     this.files = []; this.message = ""; this.handle = cx.focus_handle();
@@ -85,6 +116,8 @@ export default class Changes extends View {
       for (;;) {
         const command = await nextCommand();
         if (command === "focus") { this.handle.focus(); cx.notify(); }
+        else if (command === "ask") this.ask();
+        else if (command.startsWith("open:")) { if (this.asking) this.pick(this.asking, cx, PLACES[command.slice(5)]); }
         else if (command === "close") {
           const pane = focused()?.pane;
           if (!await goBeside(cx, "left") && pane) run("pane.focus", { pane });
@@ -257,23 +290,44 @@ export default class Changes extends View {
       .when(del > 0, (e) => e.child(div().flex_none().text_size(12.5).text_color(RED).child(`−${del}`)));
   }
 
-  // Shows every change in the tab's diff pane (one per tab, zoomed), scrolled to this file.
-  pick(file, cx) {
-    const tab = focused()?.tab, root = this.root;
+  // cmd-enter (keys.json) on a file: a menu under it asks how to open its diff; its choice comes back as "open:<full, right, down or tab>".
+  ask() {
+    const file = this.typing ? null : this.rows.find(r => r.path === this.selected)?.file;
+    if (!file) return;
+    this.asking = file;
+    const at = underRow(this.scroll, this.rows.findIndex(r => r.file === file), 164);
+    openOverlay({ mod: "looseleaf-menu", kind: "popup", frame: "none", width: 268, height: 164, at, props: { tab: "open", target: { mod: "looseleaf-changes" } } });
+  }
+
+  // Shows every change in the tab's diff pane (one per tab, zoomed, or split at `place`; "tab": in a new one), scrolled to this file.
+  pick(file, cx, place) {
+    let tab = focused()?.tab;
+    const root = this.root;
     if (!tab || !root) return;
     if (this.on) return notify({ title: "Changes", body: "The delta pane only works for folders on this computer.", level: "warning" });
     this.open = file.path; this.note = null;
     const order = treeRows(this.files, new Set()).filter(r => r.file).map(r => r.path);
     cx.spawn(async (cx) => {
       try {
+        if (place === "tab") {
+          const at = location();
+          tab = await newTab(cx, root);
+          last.set(tab, at); // the list stays as it is there
+        }
         const r = await exec("sh", ["-c", 'mkdir -p "${1%/*}" && r=$1 && shift && printf "%s\\n" "$@" >"$r.tmp" && mv -f "$r.tmp" "$r"', "sh", request(tab), root, file.path, ...order]);
         if (r.code !== 0) throw new Error(r.stderr.trim());
-        if (!viewer(tab) && Date.now() - (this.opened ?? 0) > 1500) { // a second click before the new pane is listed
+        if (place === "tab") {
+          run("pane.split", { pane: panes().find(p => p.tab === tab)?.pane, direction: "right", argv: ["sh", `${appHome()}/mods/looseleaf-changes/diff.sh`, request(tab)] });
+          await showTab(cx, tab, () => viewer(tab));
+        } else if (!viewer(tab) && Date.now() - (this.opened ?? 0) > 1500) { // a second click before the new pane is listed
           this.opened = Date.now();
-          run("terminal.open", { argv: ["sh", `${appHome()}/mods/looseleaf-changes/diff.sh`, request(tab)], folder: root, place: "right" });
-          run("pane.zoom"); // the new pane, in the same draw: its split never shows
+          run("terminal.open", { argv: ["sh", `${appHome()}/mods/looseleaf-changes/diff.sh`, request(tab)], folder: root, place: place ?? "right" });
+          if (!place) run("pane.zoom"); // the new pane, in the same draw: its split never shows
+        } else if (place) {
+          const p = viewer(tab);
+          if (p && panes().some(x => x.tab === tab && x.pane !== p.pane)) await move(cx, p.terminal, place);
         }
-        await zoom(cx, () => viewer(tab));
+        if (!place) await zoom(cx, () => viewer(tab));
       } catch (e) { this.note = `Cannot show this diff: ${e}`; }
       cx.notify();
     });

@@ -1,11 +1,11 @@
 // A lazy file browser for the focused pane's folder, with bounded read-only previews.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, ScrollHandle } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, terminals, appHome, notify, run, nextCommand, shared } from "herdr";
-import { sheet, rule, swipe, INK, PENCIL, RED, GREEN } from "./panel.js";
+import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, notify, run, nextCommand, shared, openOverlay } from "herdr";
+import { sheet, rule, swipe, INK, PENCIL, RED, GREEN, underRow } from "./panel.js";
+import { openInNvim, hasNvim, isNvim } from "./nvim.js";
 
 const last = new Map(); // tab -> the pane last focused beside its nvim: the tree stays on that pane's folder
-const isNvim = (p) => p?.mod === "herdr-nvim" || Boolean(terminals().find(x => x.address === p?.terminal)?.labels?.["herdr-nvim.sidebar"]);
 function location() {
   const space = spaces().find(s => s.active), f = focused();
   let pane = f?.pane ? panes().find(p => p.pane === f.pane) : null;
@@ -31,42 +31,8 @@ async function goBeside(cx, direction) {
   return false;
 }
 
-// A pane being opened, { tab, had: its panes before }: the draw that first sees the new one zooms it
-// (zoomNew, called by render). herdr-nvim makes the pane, so its split can show for that one draw.
-let opening = null;
-const expect = (tab) => { opening = { tab, had: new Set(panes().filter(p => p.tab === tab).map(p => p.pane)) }; };
-function zoomNew() {
-  const p = opening && !opening.zoomed && panes().find(x => x.tab === opening.tab && !opening.had.has(x.pane));
-  if (!p) return;
-  opening.zoomed = true;
-  if (!p.zoomed) run("pane.zoom", { pane: p.pane });
-}
-
-// Zooms a pane once it is there (it may still be opening). A tab's only pane has nothing to zoom over.
-async function zoom(cx, find) {
-  for (let step = 0; step < 30; step++) {
-    if (opening?.zoomed) return; // a second pane.zoom would undo it
-    const p = find();
-    if (p) return run(p.zoomed ? "pane.focus" : "pane.zoom", { pane: p.pane });
-    await cx.sleep(100);
-  }
-}
-
-// A click on a file opens it in the tab's nvim, zoomed (herdr-nvim's launcher, its documented way in for other mods).
-async function openInNvim(file, cx) {
-  const { tab } = focused() ?? {};
-  if (!tab) return notify({ title: "Files", body: "Open a tab first.", level: "warning" });
-  const nvim = panes().find(p => p.tab === tab && isNvim(p));
-  if (!nvim) expect(tab);
-  else if (!nvim.zoomed) run("pane.zoom", { pane: nvim.pane });
-  try {
-    const r = await exec(`${appHome()}/mods/herdr-nvim/bin/herdr-nvim`, ["open", "--tab", tab, file]);
-    if (r.code !== 0) notify({ title: "Cannot open in nvim", body: (r.stderr || r.stdout).trim().slice(-400), level: "error" });
-    else await zoom(cx, () => panes().find(p => p.tab === tab && isNvim(p)));
-  } catch (e) { notify({ title: "Cannot open in nvim", body: String(e), level: "error" }); }
-  finally { opening = null; }
-}
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
+const PLACES = { right: "right", down: "down", tab: "tab" }; // else zoomed
 const PER_FOLDER = 500, TOTAL = 5000;
 
 async function directory(path, on) {
@@ -104,6 +70,8 @@ export default class Files extends View {
       for (;;) {
         const command = await nextCommand();
         if (command === "focus") { this.handle.focus(); cx.notify(); }
+        else if (command === "ask") this.ask();
+        else if (command.startsWith("open:")) { if (this.asking) this.open(this.asking, cx, PLACES[command.slice(5)]); }
         else if (command === "close") {
           const pane = focused()?.pane;
           if (!await goBeside(cx, "left") && pane) run("pane.focus", { pane });
@@ -236,13 +204,22 @@ export default class Files extends View {
     });
   }
 
-  open(row, cx) {
+  // cmd-enter (keys.json) on a file: a menu under it asks how to open it; its choice comes back as "open:<full, right, down or tab>".
+  ask() {
+    const row = this.file ? null : this.order.find(r => r.path === this.selected);
+    if (!row || row.dir || this.on) return;
+    this.asking = row;
+    const at = underRow(this.scroll, this.order.indexOf(row), 164);
+    openOverlay({ mod: "looseleaf-menu", kind: "popup", frame: "none", width: 268, height: 164, at, props: { tab: "open", target: { mod: "looseleaf-files" } } });
+  }
+
+  open(row, cx, place) {
     if (row.dir) this.toggle(row.path, cx);
     else if (this.on) this.show(row.path, cx);
     else cx.spawn(async cx => {
-      // herdr-nvim is optional: without it, the panel's own read-only view.
-      const nvim = await readTextFile(`${appHome()}/mods/herdr-nvim/mod.json`).catch(() => null);
-      if (nvim) return openInNvim(`${this.root}/${row.path}`, cx);
+      const { tab } = focused() ?? {}, root = this.root;
+      // nvim is optional: without it, the panel's own read-only view.
+      if (tab && await hasNvim()) return openInNvim(cx, tab, root, `${root}/${row.path}`, place);
       this.show(row.path, cx); cx.notify();
     });
   }
@@ -300,7 +277,6 @@ export default class Files extends View {
   held() { return Boolean(this.handle.is_focused()); }
 
   render(cx) {
-    zoomNew();
     if (key() !== this.context?.key) this.refresh(cx);
     const t = theme();
     this.order = [];

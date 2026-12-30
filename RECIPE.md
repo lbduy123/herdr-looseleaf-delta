@@ -42,16 +42,18 @@ Left to right, top to bottom.
 | Key | Where | Does |
 |---|---|---|
 | `cmd-e` / `ctrl-shift-g` | anywhere | open Files / Changes and give it the keyboard; inside that panel, close it |
+| `cmd-r` | anywhere | hide the side panel, or show it again |
 | `cmd-alt-arrows` | anywhere | Herdr's own: move between panes and into the side panel |
 | up, down or `k`, `j` | panel | move |
 | right or `l` | panel | open a folder, step into an open one, open a file |
 | left or `h` | panel | close a folder, or go to its parent |
 | enter | panel | open the file, or toggle the folder |
+| `cmd-enter` | panel, on a file | a menu under the row (above it near the bottom of the window): Full screen `F`, Split right `R`, Split down `D`, New tab `T`. A file opens in another nvim there; the diff pane, one per tab, moves there |
 | esc | panel | back to the panes (from the commit message: to the list) |
 | `n` / `N`, `q` | diff pane | next / previous file, close |
 
 - Changes, on a file: the tab's one diff pane opens (or is reused) zoomed, at that file. Scrolling it moves the panel's mark within about 0.3 s; a file inside a closed folder marks the folder. Resizing or unzooming redraws it at the new width, back at the picked file. It does not redraw when files change: pick again.
-- Files, on a file: opens in the panel, read-only. If the separate `herdr-nvim` mod is installed, the file opens there instead, zoomed.
+- Files, on a file: opens in the panel, read-only. If `nvim` is installed, the file opens there instead, zoomed, in the nvim last used in the tab. A split or a new tab always starts another nvim.
 
 - Agent status: blocked shows in "Needs you" with a red `!` badge, a red dot in the status bar and a busy (red) dot on the space's avatar. Working shows a spinning arc. Done shows a green dot or check, and the avatar dot goes green. Idle shows a hollow grey dot.
 - Click a space to open it; drag to reorder inside its machine; right-click for its menu. Click + to make a space.
@@ -96,7 +98,7 @@ work (column)
 
 **Diff pane.** `looseleaf-changes/diff.sh`, started by `terminal.open` with a request file, `data/looseleaf-changes/<tab>`: the repo root, the file to open at, then every file in the panel's order. It copies the index to a temp folder, adds untracked files there with `git add -N` (nothing is written under `.git`), and runs `git diff` through `delta --no-gitconfig` into `less`. A watcher checks every 0.3 s for a new request or width and restarts `less`. The script writes each file's first line to `<request>.files`; the panel reads the number after "line" in `less`'s prompt with `terminalRows` and looks the file up.
 
-**Herdr calls.** `spaces`, `agents`, `panes`, `terminals`, `machines`, `focused`, `layout`, `theme`, `keys`, `settings`, `window`, `updates`, `knownAgents`, `shared`/`setShared` (`space.colors`, `sidebar.width`, `workspace.panels`), `openOverlay`/`closeOverlay`, `watchFolder`, `readTextFile`, `exec` (git, plus `sh` to write the request file and `herdr-nvim` if installed), `nextCommand`, `terminalRows`, `hc machine ls`. Commands: `space.new/select/move`, `tab.new/select/close/move/rename`, `pane.focus`, `agent.next`, `terminal.peek/pin`, `layout.show/hide/select/resize`, `mod.open`, `app.settings`, `app.palette`, `window.close/minimize/maximize`. `HoverCard` from `gpui-base` carries the tooltips.
+**Herdr calls.** `spaces`, `agents`, `panes`, `terminals`, `machines`, `focused`, `layout`, `theme`, `keys`, `settings`, `window`, `updates`, `knownAgents`, `shared`/`setShared` (`space.colors`, `sidebar.width`, `workspace.panels`), `openOverlay`/`closeOverlay`, `watchFolder`, `readTextFile`, `exec` (git, plus `sh` to write the request file, `test`, and `nvim` if installed), `nextCommand`, `terminalRows`, `hc machine ls`. Commands: `space.new/select/move`, `tab.new/select/close/move/rename`, `pane.focus`, `agent.next`, `terminal.peek/pin`, `layout.show/hide/select/resize`, `mod.open`, `app.settings`, `app.palette`, `window.close/minimize/maximize`. `HoverCard` from `gpui-base` carries the tooltips.
 
 **Art.** Drawn by Looseleaf's ink engine with the scripts in `tools/`, CSS variables resolved to hex, page-only masks dropped, each saved with its padding so the image is placed at `left(-pad) top(-pad)`:
 
@@ -123,7 +125,11 @@ Variable sizes use crops of one tall or long drawing: the top and sides from its
 - The fonts (Kevin Sans Regular and Bold, IBM Plex Mono Regular) ship in `looseleaf-chrome/fonts/`, where Herdr loads them; without that folder the text falls back to the defaults.
 - A popup closing can take the keyboard back from the panel, so the panel asks for it again until it holds.
 - Nothing redraws a mod when it loses the keyboard: it checks `is_focused()` every 0.1 s to drop its outline.
-- A new pane shows as a split until it is zoomed. The diff pane runs `pane.zoom` right after `terminal.open`, which lands in the same draw. `herdr-nvim` makes its own pane, so Files zooms it in the first render that lists it; waiting for the launcher to end shows the split for half a second.
+- A new pane shows as a split until it is zoomed. The diff pane runs `pane.zoom` right after `terminal.open`, which lands in the same draw. Files does the same for nvim.
+- A mod cannot ask where it is in the window, so `underRow` (`panel.js`) counts from the layout: change the tab bar, page edges or paddings and its 58 and 18 px change too.
+- Moving a pane is `terminal.park`, then `terminal.keep` with a `place` once the old pane has left `panes()`; sooner, the terminal stays hidden.
+- `looseleaf-files/nvim.js` finds the tab's nvims by `looseleaf-nvim` in its terminal's `argv`, and sends it files over its `--listen` socket as typed keys. Ask `nvim_get_mode` first: at a prompt (`r?`, `rm`) the keys would be the answer, and one answer deletes a swap file.
+- `tab.new` with `argv` runs it in a login shell, which is slow to start and stays after it ends. New tab makes the tab with `focus: false` and selects it once the socket is there.
 - delta fixes its width when it runs, so a resize needs a new run, not a repaint. `--no-gitconfig` matters: a personal delta config can change the header lines that the file index is read from.
 - Searching with `/` in the diff pane hides the line number (the mark pauses) and replaces what `n` jumps to until a file is picked again.
 - The diff pane works for folders on this computer only; on another machine the panel says so.
@@ -137,7 +143,7 @@ Variable sizes use crops of one tall or long drawing: the top and sides from its
 - The Files and Changes buttons, `cmd-e` and `ctrl-shift-g` open and close the side panel; opened by key, the panel has the blue outline and the terminal does not.
 - Changes groups modified, deleted and untracked files by folder; enter on one opens the delta pane zoomed at it, enter on another reuses that pane.
 - `n` in the diff pane moves to the next file and the panel's mark follows.
-- With no `herdr-nvim`, enter on a file in Files shows it in the panel.
+- With no `nvim`, enter on a file in Files shows it in the panel.
 - `cmd-p` opens "Go to…" on Paper, typing filters it, Enter goes there.
 - Right-clicking a tab, a space and a terminal each opens a Paper menu whose shadow is not clipped.
 - The + menu lists installed agents and digits start them.

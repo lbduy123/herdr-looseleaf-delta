@@ -4,6 +4,7 @@
 
 import { div, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
+import { settings } from "herdr";
 
 export const INK = "#2a2420", SOFT = "#4a423b", PENCIL = "#5a554e", MARK = "#8e887f", RED = "#c2412d", GREEN = "#3b7a4b", BLUE = "#2c4f9e", SHADE = "#ece6da";
 const SWIPE = "#f8dc4c9e", SWIPE_SOFT = "#f8dc4c4d";
@@ -49,4 +50,13 @@ export function button(view, id, label, { enabled = true, onClick }) {
     .on_click(onClick)
     .child(image(`mods/looseleaf-tabs/ink/pb-${W}${lit ? "-on" : ""}.svg`).absolute().left(-12).top(-12).w(W + 24).h(50))
     .child(div().relative().child(label));
+}
+
+// Where a popup goes to sit under row `i` of the panel's list (28 px rows). Nothing says where a mod is in the
+// window, so this knows the panel's place in layouts/looseleaf-delta.json: 58 px from the top, 18 px from the right,
+// then the 42 px title, the 2 px rule and the list's 6 px padding. Near the bottom it goes above the row.
+export function underRow(scroll, i, height) {
+  const { zoom } = settings(), view = globalThis.window.viewport_size(), top = 58 + 42 + 2 + 6 + i * 28 - scroll.offset().y;
+  const y = (top + 28) * zoom;
+  return { x: view.width - (18 + scroll.viewport_size().width - 10) * zoom, y: y + height * zoom > view.height ? (top - height) * zoom : y };
 }

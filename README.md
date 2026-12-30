@@ -2,7 +2,9 @@
 
 [Looseleaf for Herdr](https://github.com/iampedii/looseleaf) by [Pedram Marandi](https://github.com/iampedii), with a side panel you can drive from the keyboard and full-size diffs in [delta](https://github.com/dandavison/delta). The paper look is all theirs; this repo keeps their commit history and changes how Files and Changes work.
 
-![Every change in a delta pane, with the file on screen marked in the Changes tree](preview.png)
+![A file in nvim above its diff in a delta pane, and the cmd-enter menu open under the file picked in the Changes tree](preview.png)
+
+`cmd-enter` on a file asks where to open it. Here `notebook.ts` is in nvim, in a tab of its own (`T`), with its diff split below (`D`).
 
 ## What this adds to Looseleaf
 
@@ -16,9 +18,17 @@
 |---|---|
 | ![The Changes panel with a blue outline and a folder tree](screenshots/changes-keyboard.png) `ctrl-shift-g`: Changes has the keyboard, so it wears the blue outline. Files sit in folders with summed counts | ![The Files panel with a blue outline and a selected file](screenshots/files-keyboard.png) `cmd-e`: Files, walked with the arrows |
 
+![Three files, each in its own nvim, side by side and stacked, with the side panel hidden](screenshots/splits.png)
+
+A split always starts another nvim: `store.ts` opened with `R`, then `theme.ts` with `D`. `cmd-r` has hidden the side panel.
+
+![Every change in a delta pane, with the file on screen marked in the Changes tree](screenshots/diff-panel.png)
+
+Enter opens the diff full size at the picked file, and the panel marks the file you scroll to.
+
 ![A side-by-side diff filling the window](screenshots/diff-full.png)
 
-The diff pane with both side columns hidden (`cmd-b` for the sidebar, `ctrl-shift-g` for the panel): one scroll through every changed file.
+The diff pane with both side columns hidden (`cmd-b` for the sidebar, `cmd-r` for the panel): one scroll through every changed file.
 
 For screenshots of the rest (picker, menus, toasts), see the [original](https://github.com/iampedii/looseleaf#screenshots).
 
